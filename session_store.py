@@ -1,14 +1,20 @@
 """
 Session store — persists bot_token, get_updates_buf, context_tokens to disk.
-Mirrors the state OpenClaw keeps in its account files, but simplified.
+Tracks session health with timestamps for heartbeat-based auto-recovery.
+
+Persistence: ~/.wechat-ai-friend/session.json
 """
 import json
 import os
+import time
 from pathlib import Path
 from typing import Optional
 
 
 SESSION_FILE = Path.home() / ".wechat-ai-friend" / "session.json"
+
+# Session considered "alive" if last_active is within this window
+SESSION_ALIVE_WINDOW_SEC = 3600 * 12  # 12 hours
 
 
 def _ensure_dir() -> None:
@@ -31,7 +37,56 @@ def _save(data: dict) -> None:
         json.dump(data, f, indent=2, ensure_ascii=False)
 
 
-# ── Public API ────────────────────────────────────────────
+# ── Session Metadata ─────────────────────────────────────
+
+def touch_session() -> None:
+    """Update last_active timestamp (call after every successful getUpdates)."""
+    data = _load()
+    data["last_active_at"] = int(time.time())
+    _save(data)
+
+
+def session_created_at() -> Optional[int]:
+    return _load().get("created_at")
+
+
+def session_last_active() -> Optional[int]:
+    return _load().get("last_active_at")
+
+
+def session_uptime_str() -> str:
+    """Human-readable uptime since login."""
+    created = session_created_at()
+    if not created:
+        return "未知"
+    elapsed = int(time.time()) - created
+    h, m = divmod(elapsed // 60, 60)
+    if h >= 24:
+        d = h // 24
+        return f"{d}天{h % 24}小时"
+    if h > 0:
+        return f"{h}小时{m}分"
+    return f"{m}分钟"
+
+
+def is_session_expired() -> bool:
+    """Check if session has been inactive too long (likely expired)."""
+    last = session_last_active()
+    if not last:
+        return False
+    return (time.time() - last) > SESSION_ALIVE_WINDOW_SEC
+
+
+def mark_session_expired() -> None:
+    """Clear the session state when a hard expiry is detected (errcode -14)."""
+    data = _load()
+    # Keep config tokens, just invalidate auth
+    data["session_expired"] = True
+    data["bot_token"] = None
+    _save(data)
+
+
+# ── Login Credentials ────────────────────────────────────
 
 def save_login(
     bot_token: str,
@@ -40,16 +95,23 @@ def save_login(
     base_url: str,
 ) -> None:
     """Persist login credentials after QR code auth."""
+    now = int(time.time())
     data = _load()
     data["bot_token"] = bot_token
     data["ilink_bot_id"] = ilink_bot_id
     data["ilink_user_id"] = ilink_user_id
     data["base_url"] = base_url
+    data["created_at"] = data.get("created_at") or now  # keep original if re-login
+    data["last_active_at"] = now
+    data["session_expired"] = False
     _save(data)
 
 
 def get_bot_token() -> Optional[str]:
-    return _load().get("bot_token")
+    data = _load()
+    if data.get("session_expired"):
+        return None
+    return data.get("bot_token")
 
 
 def get_ilink_bot_id() -> Optional[str]:
@@ -63,6 +125,8 @@ def get_ilink_user_id() -> Optional[str]:
 def get_base_url() -> str:
     return _load().get("base_url", "https://ilinkai.weixin.qq.com")
 
+
+# ── Message State ─────────────────────────────────────────
 
 def get_updates_buf() -> str:
     return _load().get("get_updates_buf", "")
@@ -82,7 +146,7 @@ def get_context_token(account_user_id: str) -> Optional[str]:
 
 
 def save_context_token(account_user_id: str, token: str) -> None:
-    """Cache context_token keyed by user_id (accountId + userId pattern)."""
+    """Cache context_token keyed by user_id."""
     data = _load()
     if "context_tokens" not in data:
         data["context_tokens"] = {}
@@ -99,6 +163,8 @@ def save_longpoll_timeout(ms: int) -> None:
     data["longpoll_timeout_ms"] = ms
     _save(data)
 
+
+# ── Full Reset ────────────────────────────────────────────
 
 def clear_session() -> None:
     if SESSION_FILE.exists():

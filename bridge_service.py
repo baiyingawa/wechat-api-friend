@@ -13,8 +13,9 @@ from typing import Optional
 
 from ai_client import AIClient
 from config import load_config
-from session_store import is_logged_in
+from session_store import is_logged_in, session_uptime_str
 from wechat_client import (
+    SessionExpiredError,
     extract_context_token,
     extract_from_user,
     extract_text,
@@ -45,11 +46,36 @@ class WeChatAIBridge:
         # Ensure authenticated
         if not is_logged_in():
             print("未检测到登录凭证，开始扫码登录…")
-            if not login_flow():
+            if not self._do_login():
                 print("登录失败，退出。")
                 sys.exit(1)
 
-        # Load config and init AI client
+        # Load config and init AI client (preserves history across re-logins)
+        self._init_ai()
+
+        self._running = True
+        print("\n════════════════════════════════════════════")
+        print("  微信AI好友 服务已启动")
+        print(f"  会话: 已在线 {session_uptime_str()}")
+        print(f"  AI 模型: {self._ai.model}")
+        print(f"  API 地址: {self._ai.base_url}")
+        print("  等待微信消息中…")
+        print("════════════════════════════════════════════\n")
+
+        # Main polling loop
+        try:
+            while self._running:
+                self._poll_once()
+        except KeyboardInterrupt:
+            print("\n收到中断信号，正在关闭…")
+        finally:
+            self._running = False
+            print("服务已停止。")
+
+    def _init_ai(self) -> None:
+        """Lazy-init AI client (preserves existing instance on re-login)."""
+        if self._ai is not None:
+            return
         config = load_config()
         ai_cfg = config["ai"]
         if not ai_cfg.get("api_key"):
@@ -57,7 +83,6 @@ class WeChatAIBridge:
             print("请在 ~/.wechat-ai-friend/config.yaml 中填写 api_key")
             print("或设置环境变量 WX_AI_API_KEY")
             sys.exit(1)
-
         self._ai = AIClient(
             api_key=ai_cfg["api_key"],
             base_url=ai_cfg.get("base_url", "https://api.deepseek.com"),
@@ -67,33 +92,24 @@ class WeChatAIBridge:
             temperature=ai_cfg.get("temperature", 0.7),
         )
 
-        poll_interval = config.get("service", {}).get("poll_interval", 1)
-
-        self._running = True
-        print("\n════════════════════════════════════════════")
-        print("  微信 AI 桥接服务已启动")
-        print(f"  AI 模型: {ai_cfg['model']}")
-        print(f"  API 地址: {ai_cfg['base_url']}")
-        print("  等待微信消息中…")
-        print("════════════════════════════════════════════\n")
-
-        # Main polling loop
-        try:
-            while self._running:
-                self._poll_once()
-                time.sleep(poll_interval)
-        except KeyboardInterrupt:
-            print("\n收到中断信号，正在关闭…")
-        finally:
-            self._running = False
-            print("服务已停止。")
+    def _do_login(self) -> bool:
+        """Login + re-init AI client on success."""
+        ok = login_flow()
+        if ok:
+            self._init_ai()
+        return ok
 
     def _poll_once(self) -> None:
         """Single polling cycle: get messages, process each one."""
         try:
             msgs = get_updates()
+        except SessionExpiredError:
+            print("\n⚠ 微信会话已过期，需要重新扫码登录…")
+            self._do_login()
+            return
         except Exception as e:
             logger.error(f"getUpdates 异常: {e}")
+            time.sleep(3)  # backoff on network errors
             return
 
         if not msgs:

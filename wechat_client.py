@@ -21,10 +21,12 @@ from session_store import (
     get_context_token,
     get_ilink_user_id,
     get_updates_buf,
+    mark_session_expired,
     save_context_token,
     save_login,
     save_longpoll_timeout,
     save_updates_buf,
+    touch_session,
 )
 
 # ── Constants ─────────────────────────────────────────────
@@ -34,6 +36,11 @@ CHANNEL_VERSION = "1.0.2"  # Hard-coded as per min req
 TIMEOUT_LONGPOLL = 35
 TIMEOUT_API = 15
 TIMEOUT_CONFIG = 10
+
+
+class SessionExpiredError(Exception):
+    """Raised when the WeChat iLink session has expired and needs re-login."""
+    pass
 
 
 def _random_uin() -> str:
@@ -198,8 +205,11 @@ def get_updates(abort_on_empty: bool = False) -> list[dict]:
 
         # Check for session timeout
         if data.get("errcode") == -14:
-            print("⚠ getUpdates 会话超时，将重新登录")
-            return []
+            mark_session_expired()
+            raise SessionExpiredError("iLink session expired (errcode -14)")
+
+        # Touch session on success
+        touch_session()
 
         # Update buf for next poll
         new_buf = data.get("get_updates_buf", buf)
