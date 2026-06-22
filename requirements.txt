@@ -1,0 +1,5 @@
+# WeChat AI Bridge — 微信直达 AI API 的中转服务
+# 无需 OpenClaw，直接对接微信 iLink Bot API + AI API
+
+requests>=2.31.0
+pyyaml>=6.0
