@@ -15,7 +15,7 @@ except ImportError:
 CONFIG_FILE = Path.home() / ".wechat-ai-friend" / "config.yaml"
 
 DEFAULT_CONFIG = """
-# ── 微信API好友 配置 ────────────────────────────────
+# ── 微信AI好友 配置 ────────────────────────────────
 # 将此文件复制到 ~/.wechat-ai-friend/config.yaml 并修改
 
 # AI API 配置（支持 OpenAI 兼容接口）

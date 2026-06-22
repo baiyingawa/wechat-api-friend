@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-微信API好友 — 通过微信OpenClaw开放端口接入任意AI API
+微信AI好友 — 通过微信OpenClaw开放端口接入任意AI API
 
 用法:
     python main.py          # 启动服务（自动处理登录/运行）

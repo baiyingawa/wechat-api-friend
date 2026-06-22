@@ -1,4 +1,4 @@
-# 微信API好友 — WeChat API Friend
+# 微信AI好友 — WeChat AI Friend
 
 > 基于微信 iLink Bot 开放端口，接入任意 AI API。无需 OpenClaw 依赖。
 
